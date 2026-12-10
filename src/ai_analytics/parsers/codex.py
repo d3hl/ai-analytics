@@ -66,8 +66,10 @@ def parse(path: Path, cursor: int) -> ParseResult:
         stream = iter(data[:end].splitlines(keepends=True))
 
     offset = 0
+    copied_until = 0  # forked subagent rollouts start with a copy of the parent's history
     for n, raw in enumerate(stream, 1):
-        emit = is_zst or offset >= cursor  # lines before the cursor only rebuild state
+        # lines before the cursor, and copied parent history, only rebuild state
+        emit = (is_zst or offset >= cursor) and not (1 < n <= copied_until)
         offset += len(raw)
         if not raw.strip():
             continue
@@ -81,6 +83,9 @@ def parse(path: Path, cursor: int) -> ParseResult:
                 if not isinstance(p, dict):
                     raise ValueError("bad payload")
                 sid = p.get("id") or sid
+                start = p.get("subagent_history_start_ordinal")
+                if isinstance(start, int) and not isinstance(start, bool):
+                    copied_until = start  # 0-based index of the first line that is new
                 if emit and sid:
                     started = _ts(p["timestamp"]) if p.get("timestamp") else None
                     sessions.append(SessionMeta("codex", sid, p.get("cwd"), started))

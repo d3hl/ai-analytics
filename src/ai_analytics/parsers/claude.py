@@ -48,49 +48,49 @@ def parse(path: Path, cursor: int) -> ParseResult:
             d = json.loads(raw)
             if not isinstance(d, dict):
                 raise ValueError("not an object")
-        except ValueError:
-            errors.append(f"{path.name}: skipped unparseable line {n} at/after byte {cursor}")
+            sid = d.get("sessionId")
+            if not sid:
+                continue
+            ts = _ts(d["timestamp"]) if d.get("timestamp") else None
+            if sid not in project:
+                project[sid], started[sid] = None, None
+            if project[sid] is None and d.get("cwd"):
+                project[sid] = d["cwd"]
+            if ts and (started[sid] is None or ts < started[sid]):
+                started[sid] = ts
+            if d.get("type") != "assistant" or ts is None:
+                continue
+            msg = d.get("message") or {}
+            model = msg.get("model")
+            if model == "<synthetic>":
+                text = _text(msg)
+                if CUTOFF_RE.search(text):
+                    cutoffs.append(Cutoff("claude", sid, ts, text))
+                continue
+            u = msg.get("usage") or {}
+            cc = u.get("cache_creation")
+            if cc is not None:
+                w5, w1 = cc.get("ephemeral_5m_input_tokens"), cc.get("ephemeral_1h_input_tokens")
+            else:
+                w5, w1 = u.get("cache_creation_input_tokens"), 0 if "cache_creation_input_tokens" in u else None
+            turns.append(Turn(
+                agent="claude",
+                session_id=sid,
+                turn_key=f"{msg.get('id')}:{d.get('requestId')}",
+                source=str(path),
+                ts=ts,
+                model=model,
+                input=u.get("input_tokens"),
+                output=u.get("output_tokens"),
+                cache_read=u.get("cache_read_input_tokens"),
+                cache_write_5m=w5,
+                cache_write_1h=w1,
+                reasoning=None,
+                is_subagent=bool(d.get("isSidechain")),
+            ))
+        except (ValueError, TypeError, AttributeError, KeyError):
+            errors.append(f"{path.name}: skipped malformed line {n} at/after byte {cursor}")
             continue
-        sid = d.get("sessionId")
-        if not sid:
-            continue
-        ts = _ts(d["timestamp"]) if d.get("timestamp") else None
-        if sid not in project:
-            project[sid], started[sid] = None, None
-        if project[sid] is None and d.get("cwd"):
-            project[sid] = d["cwd"]
-        if ts and (started[sid] is None or ts < started[sid]):
-            started[sid] = ts
-        if d.get("type") != "assistant" or ts is None:
-            continue
-        msg = d.get("message") or {}
-        model = msg.get("model")
-        if model == "<synthetic>":
-            text = _text(msg)
-            if CUTOFF_RE.search(text):
-                cutoffs.append(Cutoff("claude", sid, ts, text))
-            continue
-        u = msg.get("usage") or {}
-        cc = u.get("cache_creation")
-        if cc is not None:
-            w5, w1 = cc.get("ephemeral_5m_input_tokens"), cc.get("ephemeral_1h_input_tokens")
-        else:
-            w5, w1 = u.get("cache_creation_input_tokens"), 0 if "cache_creation_input_tokens" in u else None
-        turns.append(Turn(
-            agent="claude",
-            session_id=sid,
-            turn_key=f"{msg.get('id')}:{d.get('requestId')}",
-            source=str(path),
-            ts=ts,
-            model=model,
-            input=u.get("input_tokens"),
-            output=u.get("output_tokens"),
-            cache_read=u.get("cache_read_input_tokens"),
-            cache_write_5m=w5,
-            cache_write_1h=w1,
-            reasoning=None,
-            is_subagent=bool(d.get("isSidechain")),
-        ))
 
     sessions = [SessionMeta("claude", s, project[s], started[s]) for s in project]
     return ParseResult(turns, sessions, cutoffs, [], new_cursor, errors, FIELDS)

@@ -120,3 +120,26 @@ def test_counter_reset_uses_new_total(tmp_path):
 
 def test_globs():
     assert codex.GLOBS == ["*/*/*/rollout-*.jsonl", "*/*/*/rollout-*.jsonl.zst"]
+
+
+def _tc(ts, total, out):
+    return {"timestamp": ts, "type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": {"input_tokens": total - out, "cached_input_tokens": 0,
+                              "output_tokens": out, "reasoning_output_tokens": 0,
+                              "total_tokens": total}}}}
+
+
+def test_forked_subagent_copied_history_not_emitted(tmp_path):
+    meta = {"timestamp": "2026-01-01T00:00:00Z", "type": "session_meta", "payload": {
+        "id": "child", "cwd": "/p", "timestamp": "2026-01-01T00:00:00Z",
+        "parent_thread_id": "parent", "subagent_history_start_ordinal": 3}}
+    lines = [meta,
+             {"timestamp": "2026-01-01T00:00:00Z", "type": "turn_context", "payload": {"model": "m"}},
+             _tc("2026-01-01T00:00:00Z", 700000, 1000),   # copied from the parent, index 2
+             _tc("2026-01-01T00:00:05Z", 700500, 1500)]   # first new turn, index 3
+    f = tmp_path / "rollout-child.jsonl"
+    f.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    r = codex.parse(f, 0)
+    assert [t.turn_key for t in r.turns] == ["child:700500"]
+    assert r.turns[0].output == 500 and r.turns[0].input == 0  # delta over the copied total
+    assert [s.session_id for s in r.sessions] == ["child"]

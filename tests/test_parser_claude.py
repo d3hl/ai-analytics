@@ -91,3 +91,14 @@ def test_missing_cache_creation_falls_back_to_5m(tmp_path):
 
 def test_globs():
     assert claude.GLOBS == ["*/*.jsonl", "*/*/subagents/*.jsonl"]
+
+
+def test_malformed_valid_json_line_is_skipped_not_fatal(tmp_path):
+    good = MAIN.read_text().splitlines()[0]
+    bad = ['{"sessionId":"s","type":"assistant","timestamp":"garbage"}',
+           '{"sessionId":"s","type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":"x"}']
+    f = tmp_path / "s.jsonl"
+    f.write_text("\n".join([*bad, good]) + "\n")
+    r = claude.parse(f, 0)
+    assert len(r.errors) == 2
+    assert all("garbage" not in e and '"x"' not in e for e in r.errors)
