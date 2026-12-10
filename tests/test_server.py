@@ -69,7 +69,8 @@ def test_calibration_validation(env):
     assert post(percent="42").status_code == 400
     assert post(agent="nope").status_code == 400
     assert post(window="day").status_code == 400
-    assert c.post("/api/calibration", content="x").status_code == 400
+    assert c.post("/api/calibration", content="x",
+                  headers={"content-type": "application/json"}).status_code == 400
     assert c.get("/api/limits").status_code == 200
     assert post().status_code == 201
     cards = c.get("/api/limits").json()
@@ -203,3 +204,42 @@ def test_events_stream_emits_on_change_and_cleans_up(env):
 
 def test_notify_before_startup_is_noop(env):
     env[3].state.notify({"claude"})
+
+
+def test_calibration_requires_json_content_type(env):
+    c = TestClient(env[3])
+    body = '{"agent": "claude", "window": "5h", "percent": 42}'
+    r = c.post("/api/calibration", content=body, headers={"content-type": "text/plain"})
+    assert r.status_code == 415
+    r = c.post("/api/calibration", content=body)
+    assert r.status_code == 415
+    r = c.post("/api/calibration", content=body,
+               headers={"content-type": "application/json; charset=utf-8"})
+    assert r.status_code == 201
+
+
+def test_sse_ends_on_shutdown_and_notify_after_is_noop(env):
+    app = env[3]
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            disconnect = asyncio.Event()
+            started = asyncio.Event()
+
+            async def receive():
+                await disconnect.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(msg):
+                if msg["type"] == "http.response.body":
+                    started.set()
+
+            task = asyncio.create_task(app(_scope("/events"), receive, send))
+            await asyncio.wait_for(started.wait(), 2)
+        # lifespan exited without any client disconnect: the stream must end by itself
+        await asyncio.wait_for(task, 2)
+        assert len(app.state.clients) == 0
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+    app.state.notify({"claude"})  # loop is closed now: must not raise
+    assert app.state.notify is not None

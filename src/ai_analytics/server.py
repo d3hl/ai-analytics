@@ -103,7 +103,7 @@ def _agent_param(raw: str | None) -> str | None:
 def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
                prices_path: Path | None = None, rules: dict | None = None) -> Starlette:
     clients: set[asyncio.Queue] = set()
-    state = {"loop": None}
+    state = {"loop": None, "closing": False}
     multiplier = float(config.get("runaway_multiplier", 3.0))
     default_days = int(config.get("default_days", 30))
     plan_price = dict(config.get("plan_price", {}))
@@ -124,12 +124,22 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         loop = state["loop"]
         if loop is None or not agents:
             return
-        loop.call_soon_threadsafe(_broadcast, sorted(agents))
+        try:
+            loop.call_soon_threadsafe(_broadcast, sorted(agents))
+        except RuntimeError:  # loop already closed (watcher outliving shutdown)
+            pass
 
     @asynccontextmanager
     async def lifespan(app):
         state["loop"] = asyncio.get_running_loop()
-        yield
+        state["closing"] = False
+        try:
+            yield
+        finally:
+            state["closing"] = True
+            for q in list(clients):
+                q.put_nowait(None)  # sentinel: end the SSE generator
+            state["loop"] = None
 
     def sub_stats(rows_pairs):
         stats: dict[tuple, list[int]] = {}
@@ -266,6 +276,9 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         return _json(await run_in_threadpool(lambda: session_turns(store, prices, agent, sid)))
 
     async def calibration(req):
+        ctype = req.headers.get("content-type", "").split(";")[0].strip().lower()
+        if ctype != "application/json":  # blocks cross-site simple (text/plain) POSTs
+            return _json({"error": "Content-Type must be application/json"}, 415)
         try:
             body = await req.json()
         except ValueError:
@@ -285,7 +298,7 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         return _json({"ok": True}, 201)
 
     async def events(req):
-        if state["loop"] is None:
+        if state["loop"] is None and not state["closing"]:
             state["loop"] = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
         clients.add(q)
@@ -299,6 +312,8 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
                     except asyncio.TimeoutError:
                         yield ": ping\n\n"
                         continue
+                    if agents is None:
+                        return
                     yield f"event: change\ndata: {json.dumps({'agents': agents})}\n\n"
             finally:
                 clients.discard(q)
