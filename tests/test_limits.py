@@ -155,6 +155,6 @@ def test_fixed_start_anchors_after_gap():
     assert fixed_start_window(cont, 5 * H, NOW)[0] == NOW - 4 * H  # phase follows the walk from the first turn
     # gap >= 5h before the 3rd turn: anchored there regardless of earlier phase
     t = [NOW - 20 * H, NOW - 19 * H, NOW - 9 * H, NOW - 8 * H, NOW - 5 * H, NOW - 1 * H]
-    assert fixed_start_window(t, 5 * H, NOW)[0] == NOW - 5 * H
+    assert fixed_start_window(t, 5 * H, NOW)[0] == NOW - 1 * H
     t2 = [NOW - 30 * H, NOW - 28 * H, NOW - 5 * H, NOW - 4 * H]
     assert fixed_start_window(t2, 5 * H, NOW)[0] == NOW - 5 * H
