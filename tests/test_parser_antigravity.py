@@ -353,3 +353,49 @@ def test_ingestor_wiring(tmp_path):
     assert not ing.matches("antigravity", log / "notes.txt")
     assert not ing.matches("antigravity", conv / "x.txt")
     assert {p for _, p in ing.watch_roots()} == {conv, log}
+
+
+def test_ingestor_retries_locked_db(tmp_path):
+    conv = tmp_path / "antigravity-cli" / "conversations"
+    conv.mkdir(parents=True)
+    p = basic(conv)
+    store = Store(tmp_path / "t.db")
+    ing = Ingestor(store, {"antigravity": conv})
+    holder = sqlite3.connect(p, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    assert ing.scan() == set()
+    assert ing.status["antigravity"].state == "error"
+    holder.execute("ROLLBACK")
+    holder.close()
+    assert ing.scan() == {"antigravity"}
+    assert ing.status["antigravity"].state != "error"
+    c = store.reader()
+    try:
+        assert c.execute("SELECT count(*) FROM turns").fetchone()[0] == 2
+    finally:
+        c.close()
+
+
+def test_wal_copy_retries_once_on_torn_pair(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    p = basic(src, wal=True)
+    calls = {"n": 0}
+    real = antigravity._query
+
+    def flaky(db):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.DatabaseError("malformed")
+        return real(db)
+
+    monkeypatch.setattr(antigravity, "_query", flaky)
+    r = antigravity.parse(p, 0)
+    assert calls["n"] == 2 and r.errors == [] and len(r.turns) == 2
+
+    def broken(db):
+        raise sqlite3.DatabaseError("malformed")
+
+    monkeypatch.setattr(antigravity, "_query", broken)
+    r = antigravity.parse(p, 0)
+    assert r.errors and r.new_cursor == 0

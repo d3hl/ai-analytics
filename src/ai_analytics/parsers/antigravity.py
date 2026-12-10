@@ -132,31 +132,53 @@ def _connect(db: Path) -> sqlite3.Connection:
     return c
 
 
+def _sig(p: Path):
+    try:
+        st = p.stat()
+        return st.st_size, st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _copy_wal_pair(path: Path, tmp: str) -> Path:
+    """Copy -wal first, then the db, then re-check the -wal; recopy if it changed."""
+    wal = path.with_name(path.name + "-wal")
+    db = Path(tmp) / path.name
+    for _ in range(3):
+        before = _sig(wal)
+        if before is not None:
+            shutil.copyfile(wal, Path(tmp) / wal.name)
+        shutil.copyfile(path, db)
+        if _sig(wal) == before:
+            break
+    return db
+
+
+def _query(db: Path):
+    c = _connect(db)
+    try:
+        gens = c.execute("SELECT idx, data FROM gen_metadata ORDER BY idx").fetchall()
+        steps = c.execute("SELECT idx, step_type, metadata FROM steps").fetchall()
+        row = c.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'").fetchone()
+    finally:
+        c.close()
+    return gens, steps, (row[0] if row else None)
+
+
 def _load(path: Path):
     """Return (gen_rows, step_rows, traj_blob); raises sqlite3.Error / OSError."""
-    tmp = None
-    db = path
-    try:
-        if _is_wal(path):
-            tmp = tempfile.mkdtemp(prefix="aa-agy-")
-            db = Path(tmp) / path.name
-            shutil.copyfile(path, db)
-            wal = path.with_name(path.name + "-wal")
-            if wal.exists():
-                shutil.copyfile(wal, Path(tmp) / wal.name)
-        c = _connect(db)
+    if not _is_wal(path):
+        return _query(path)
+    last: Exception | None = None
+    for _ in range(2):  # a checkpoint mid-copy can tear the pair: retry once
+        tmp = tempfile.mkdtemp(prefix="aa-agy-")
         try:
-            gens = c.execute("SELECT idx, data FROM gen_metadata ORDER BY idx").fetchall()
-            steps = c.execute("SELECT idx, step_type, metadata FROM steps").fetchall()
-            row = c.execute(
-                "SELECT data FROM trajectory_metadata_blob WHERE id='main'"
-            ).fetchone()
+            return _query(_copy_wal_pair(path, tmp))
+        except sqlite3.DatabaseError as e:
+            last = e
         finally:
-            c.close()
-        return gens, steps, (row[0] if row else None)
-    finally:
-        if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
+    raise last  # type: ignore[misc]
 
 
 # --- decoding ---------------------------------------------------------------------

@@ -167,7 +167,10 @@ class Ingestor:
                 cursor = 0
             r = parse_fn(path, cursor)
             n = self.store.add(r)
-            self.store.set_cursor(key, r.new_cursor, size)
+            if r.errors and r.new_cursor == cursor and not r.turns:
+                pass  # failed read (e.g. locked DB): leave size unrecorded so the next tick retries
+            else:
+                self.store.set_cursor(key, r.new_cursor, size)
         except Exception as e:  # noqa: BLE001 - parser failures must not abort scan
             self._errors[path] = f"{type(e).__name__}: {str(e)[:100]}"
             return 0
