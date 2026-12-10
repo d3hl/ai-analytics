@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import Agent, ParseResult
@@ -41,16 +41,29 @@ CREATE TABLE IF NOT EXISTS calibrations (
 
 
 def _iso(dt: datetime | None) -> str | None:
-    return dt.isoformat() if dt is not None else None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        raise ValueError(f"naive datetime not allowed: {dt!r}")
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 class Store:
     def __init__(self, path: Path):
-        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Writer connection: only use under self._lock. Readers use reader().
+        self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self._lock = threading.Lock()
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
+
+    def reader(self) -> sqlite3.Connection:
+        """New read-only connection (WAL: sees only committed data). Caller owns/closes it."""
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        conn.execute("PRAGMA query_only=ON")
+        return conn
 
     def add(self, r: ParseResult) -> int:
         """Store a parse result; returns the count of inserted or changed turns."""
@@ -107,9 +120,10 @@ class Store:
         return changed
 
     def get_cursor(self, source: str) -> tuple[int, int] | None:
-        row = self.conn.execute(
-            "SELECT offset, size FROM cursors WHERE source=?", (source,)
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT offset, size FROM cursors WHERE source=?", (source,)
+            ).fetchone()
         return (row[0], row[1]) if row else None
 
     def set_cursor(self, source: str, offset: int, size: int) -> None:
