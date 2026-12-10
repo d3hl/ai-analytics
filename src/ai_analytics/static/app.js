@@ -229,7 +229,8 @@
     const pct = c.used_percent;
     const hasCeil = c.ceiling.value != null;
     const scale = Math.max(100, pct || 0);
-    const usedNode = c.used_value == null ? unpriced("Usage in this window has no list price") : usd(c.used_value);
+    const usedNode = c.used_value == null ? unpriced("Usage in this window has no list price")
+      : h("span", null, usd(c.used_value), c.used_partial ? partialTag() : null);
     const bar = h("div", {
       class: "bar" + (pct == null ? " nofill" : ""), role: "img",
       "aria-label": c.window + " window: " + (pct == null ? "no percentage yet" : Math.round(pct) + " percent used"),
@@ -243,7 +244,8 @@
       pct != null
         ? [h("strong", null, Math.round(pct) + "%"), " ",
            h("span", { class: "tag plain", title: c.percent_source === "vendor" ? "Reported by the vendor" : "Estimated from the learned ceiling" },
-             c.percent_source === "vendor" ? "vendor %" : "est.")]
+             c.percent_source === "vendor" ? "vendor %" : "est."),
+           c.percent_source !== "vendor" && c.used_partial ? partialTag() : null]
         : [h("strong", null, usedNode), " used", hasCeil ? "" : ", no ceiling yet"]);
     const meta = h("div", { class: "lmeta" },
       pct != null ? h("span", null, h("strong", null, usedNode), " used") : null,
@@ -389,7 +391,7 @@
       const p = state.plan[a];
       if (!p) continue;
       el.append(h("span", null, h("strong", null, PLAN_NAMES[a]), " ", (usd(p.price) || "no") + " plan, ",
-        p.value == null ? unpriced() : usd(p.value), " of API value", p.partial && p.value != null ? partialTag() : null));
+        p.value == null ? (p.turns === 0 ? h("span", null, "no usage") : unpriced()) : usd(p.value), " of API value", p.partial && p.value != null ? partialTag() : null));
     }
   }
   function renderChips() {

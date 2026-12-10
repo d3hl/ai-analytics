@@ -71,6 +71,7 @@ class LimitCard:
     percent_source: Literal["vendor", "ceiling", None]
     ceiling: Ceiling
     rule_confirmed: bool
+    used_partial: bool = False  # some turns in the window are unpriced and not counted in used
 
 
 def load_rules(path: Path | None = None) -> dict[str, dict]:
@@ -273,7 +274,9 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
                 if win:
                     start, end = win
             used: float | None = 0.0
+            used_partial = False
             if start:
+                used_partial = turns[a].unpriced_share(start, now) > 0
                 used = turns[a].value(start, now)
                 if used is None and not turns[a].times(start, now):
                     used = 0.0  # genuinely no turns; unpriced turns stay None
@@ -283,5 +286,5 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
                 pct, src = used / ceil.value * 100, "ceiling"
             else:
                 pct, src = None, None
-            cards.append(LimitCard(a, w, start, end, used, pct, src, ceil, confirmed))
+            cards.append(LimitCard(a, w, start, end, used, pct, src, ceil, confirmed, used_partial))
     return cards

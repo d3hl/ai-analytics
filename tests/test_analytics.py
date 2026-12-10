@@ -87,8 +87,8 @@ def test_plan_value_month_bounds(tmp_path):
     ]
     s = build(tmp_path, turns)
     pv = plan_value(s, PRICES, date(2026, 3, 1), {"claude": 20, "codex": 20, "antigravity": 20})
-    assert pv["claude"] == {"value": 11, "price": 20, "partial": False}
-    assert pv["codex"]["value"] is None
+    assert pv["claude"] == {"value": 11, "price": 20, "partial": False, "turns": 2}
+    assert pv["codex"]["value"] is None and pv["codex"]["turns"] == 0
 
 
 def test_range_filter_and_sums(tmp_path):

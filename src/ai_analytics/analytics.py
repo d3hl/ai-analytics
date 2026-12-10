@@ -166,8 +166,9 @@ def plan_value(store: Store, prices: dict[str, Price], month_start: date,
     pairs = turn_rows(store, prices, start, end)
     out = {}
     for a, price in plan_price.items():
-        value, partial = _sum([v for t, v in pairs if t.agent == a])
-        out[a] = {"value": value, "price": price, "partial": partial}
+        vals = [v for t, v in pairs if t.agent == a]
+        value, partial = _sum(vals)
+        out[a] = {"value": value, "price": price, "partial": partial, "turns": len(vals)}
     return out
 
 

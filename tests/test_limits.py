@@ -209,3 +209,16 @@ def test_fully_priced_ceiling_not_partial(tmp_path):
     s = build(tmp_path, [mk("a", t, 8, agent="antigravity")],
               cutoffs=[Cutoff("antigravity", "", t + H, "quota")])
     assert not card(limit_cards(s, PRICES, NOW), "antigravity", "5h").ceiling.partial
+
+
+def test_used_partial_flags_mixed_window(tmp_path):
+    s = build(tmp_path, [mk("a", NOW - 2 * H, 95), mk("b", NOW - H, 5, model="unknown")])
+    c = card(limit_cards(s, PRICES, NOW), "claude", "5h")
+    assert c.used_value == 95.0 and c.used_partial is True
+
+
+def test_used_partial_false_when_all_priced_or_no_turns(tmp_path):
+    s = build(tmp_path, [mk("a", NOW - 2 * H, 95)])
+    cards = limit_cards(s, PRICES, NOW)
+    assert card(cards, "claude", "5h").used_partial is False
+    assert card(cards, "codex", "5h").used_partial is False
