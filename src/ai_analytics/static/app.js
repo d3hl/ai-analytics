@@ -237,7 +237,7 @@
     if (pct != null) bar.append(h("div", { class: "fill c-" + c.agent, style: "width:" + Math.min(100, (pct / scale) * 100) + "%" }));
     if (hasCeil) bar.append(h("div", {
       class: "tick" + (c.ceiling.tentative ? " tentative" : ""), style: "left:" + (10000 / scale) + "%;margin-left:-3px",
-      title: "Learned ceiling " + usd(c.ceiling.value) + (c.ceiling.tentative ? " (tentative)" : ""),
+      title: "Learned ceiling " + usd(c.ceiling.value) + (c.ceiling.tentative ? " (tentative)" : "") + (c.ceiling.partial ? " (partial)" : ""),
     }));
     const head = h("div", null,
       pct != null
@@ -247,7 +247,7 @@
         : [h("strong", null, usedNode), " used", hasCeil ? "" : ", no ceiling yet"]);
     const meta = h("div", { class: "lmeta" },
       pct != null ? h("span", null, h("strong", null, usedNode), " used") : null,
-      hasCeil ? h("span", null, "ceiling ", h("strong", null, usd(c.ceiling.value)), c.ceiling.tentative ? " (tentative)" : "") : null,
+      hasCeil ? h("span", null, "ceiling ", h("strong", null, usd(c.ceiling.value)), c.ceiling.tentative ? " (tentative)" : "", c.ceiling.partial ? h("span", { class: "tag plain", title: "Some samples include usage with no price, so the ceiling is a lower bound" }, "partial") : null) : null,
       readings,
       c.resets_at ? h("span", { "data-reset": c.resets_at }, countdown(c.resets_at)) : null);
     return h("div", { class: "lrow" }, wl, h("div", null, head, bar, meta));

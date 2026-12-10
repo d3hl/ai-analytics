@@ -180,7 +180,32 @@ def test_fixed_start_continuous_chain_anchors_at_first_turn():
 def test_window_with_any_unpriced_turn_yields_no_sample(tmp_path):
     t = NOW - 2 * H
     s = build(tmp_path, [mk("a", t, 8, agent="antigravity"),
-                         mk("b", t + H // 2, 5, agent="antigravity", model="unknown")],
+                         mk("b", t + H // 2, 5, agent="antigravity", model="unknown")],  # 38% unpriced
               cutoffs=[Cutoff("antigravity", "", t + H, "quota")])
     c = card(limit_cards(s, PRICES, NOW), "antigravity", "5h")
     assert c.ceiling.value is None and c.ceiling.n_cutoffs == 0
+
+
+def _cut_ceiling(tmp_path, priced, unpriced):
+    t = NOW - 2 * H
+    s = build(tmp_path, [mk("a", t, priced, agent="antigravity"),
+                         mk("b", t + H // 2, unpriced, agent="antigravity", model="unknown")],
+              cutoffs=[Cutoff("antigravity", "", t + H, "quota")])
+    return card(limit_cards(s, PRICES, NOW), "antigravity", "5h").ceiling
+
+
+def test_small_unpriced_share_keeps_sample_but_marks_partial(tmp_path):
+    c = _cut_ceiling(tmp_path, 95, 5)  # 5% unpriced tokens
+    assert c.value == 95.0 and c.n_cutoffs == 1 and c.partial is True
+
+
+def test_large_unpriced_share_skips_sample(tmp_path):
+    c = _cut_ceiling(tmp_path, 50, 50)
+    assert c.value is None and c.n_cutoffs == 0 and c.partial is False
+
+
+def test_fully_priced_ceiling_not_partial(tmp_path):
+    t = NOW - 2 * H
+    s = build(tmp_path, [mk("a", t, 8, agent="antigravity")],
+              cutoffs=[Cutoff("antigravity", "", t + H, "quota")])
+    assert not card(limit_cards(s, PRICES, NOW), "antigravity", "5h").ceiling.partial

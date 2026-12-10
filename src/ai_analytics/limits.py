@@ -57,6 +57,7 @@ class Ceiling:
     n_readings: int
     n_cutoffs: int
     tentative: bool
+    partial: bool = False  # some sample's window had unpriced usage
 
 
 @dataclass
@@ -91,11 +92,16 @@ def fixed_start_window(turn_times: list[datetime], length: timedelta, now: datet
     return (start, start + length) if now < start + length else None
 
 
-def ceiling_from(samples_readings: list[float], samples_cutoffs: list[float]) -> Ceiling:
+def ceiling_from(samples_readings: list[float], samples_cutoffs: list[float],
+                 partial: bool = False) -> Ceiling:
     allv = list(samples_readings) + list(samples_cutoffs)
     n = len(allv)
     return Ceiling(statistics.median(allv) if allv else None,
-                   len(samples_readings), len(samples_cutoffs), n < 2)
+                   len(samples_readings), len(samples_cutoffs), n < 2, partial and n > 0)
+
+
+# A sample is skipped when unpriced turns exceed this share of the window's tokens.
+UNPRICED_TOKEN_SHARE_MAX = 0.10
 
 
 class _Turns:
@@ -104,12 +110,20 @@ class _Turns:
     def __init__(self, pairs):
         self.ts = [t.ts for t, _ in pairs]
         self.vals = [v for _, v in pairs]
+        self.toks = [(t.input or 0) + (t.output or 0) + (t.cache_read or 0)
+                     + (t.cache_write_5m or 0) + (t.cache_write_1h or 0) for t, _ in pairs]
 
     def times(self, lo: datetime, hi: datetime) -> list[datetime]:
         return self.ts[bisect_left(self.ts, lo):bisect_right(self.ts, hi)]
 
-    def has_unpriced(self, lo: datetime, hi: datetime) -> bool:
-        return any(v is None for v in self.vals[bisect_left(self.ts, lo):bisect_right(self.ts, hi)])
+    def unpriced_share(self, lo: datetime, hi: datetime) -> float:
+        """Share of the window's tokens in unpriced turns (turn share if no tokens)."""
+        i, j = bisect_left(self.ts, lo), bisect_right(self.ts, hi)
+        vals, toks = self.vals[i:j], self.toks[i:j]
+        total = sum(toks)
+        if total:
+            return sum(t for v, t in zip(vals, toks) if v is None) / total
+        return sum(v is None for v in vals) / len(vals) if vals else 0.0
 
     def value(self, lo: datetime, hi: datetime) -> float | None:
         """Sum of priced turns with lo <= ts <= hi; None if there are none."""
@@ -219,12 +233,16 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
 
     readings: dict[tuple[str, str], list[float]] = {}
     cutoffs: dict[tuple[str, str], list[float]] = {}
+    partial: set[tuple[str, str]] = set()
     for a, w, ts, kind, pct, hint in raw:
         win = window_at(a, w, ts, hint)
         if win is None:
             continue
-        if turns[a].has_unpriced(win[0], ts):
-            continue  # a partial window cannot yield a dollar ceiling
+        share = turns[a].unpriced_share(win[0], ts)
+        if share > UNPRICED_TOKEN_SHARE_MAX:
+            continue  # too little of the window is priced to yield a dollar ceiling
+        if share > 0:
+            partial.add((a, w))
         v = turns[a].value(win[0], ts)
         if v is None:
             continue
@@ -237,7 +255,7 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
     for a in AGENTS:
         confirmed = bool(rules.get(a, {}).get("confirmed", _DEFAULT_RULES["confirmed"]))
         for w in WINDOWS:
-            ceil = ceiling_from(readings.get((a, w), []), cutoffs.get((a, w), []))
+            ceil = ceiling_from(readings.get((a, w), []), cutoffs.get((a, w), []), (a, w) in partial)
             start = end = None
             vendor_pct = None
             if rule(a, w) == "vendor":
