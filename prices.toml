@@ -1,0 +1,72 @@
+# USD per 1M tokens at public API list prices. Long-context surcharges ignored
+# (Haiku 5.5 uses the <=100k-prompt tier; OpenAI models the <=272k tier).
+# Matching: exact key, else longest key ending in "*".
+# Ids not listed here are UNPRICED on purpose (value shown as unpriced).
+
+[anthropic]
+checked = "2026-12-10"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+
+[openai]
+checked = "2026-12-10"
+source = "https://developers.openai.com/api/docs/pricing"
+# OpenAI lists separate cache-write prices: 30m -> cache_write_5m, 12h -> cache_write_1h.
+
+[prices."claude-opus-5-5*"]  # also Antigravity claude-opus-5-5-high / -medium (controller ruling)
+input = 4.0
+output = 20.0
+cache_read = 0.20
+cache_write_5m = 5.0
+cache_write_1h = 8.0
+
+[prices."claude-opus-4-8"]
+input = 5.0
+output = 25.0
+cache_read = 0.50
+cache_write_5m = 6.25
+cache_write_1h = 10.0
+
+[prices."claude-sonnet-5-5"]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+cache_write_5m = 2.50
+cache_write_1h = 4.0
+
+[prices."claude-haiku-5-5"]
+input = 0.10
+output = 0.50
+cache_read = 0.01
+cache_write_5m = 0.125
+cache_write_1h = 0.20
+
+[prices."gpt-6-luna"]
+input = 0.10
+output = 0.50
+cache_read = 0.01
+cache_write_5m = 0.125
+cache_write_1h = 0.25
+
+[prices."gpt-6.1-sol"]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+cache_write_5m = 2.50
+cache_write_1h = 5.0
+
+[prices."gpt-6.2-sol"]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+cache_write_5m = 2.50
+cache_write_1h = 5.0
+
+[prices."gpt-6.1-terra"]
+input = 1.0
+output = 5.0
+cache_read = 0.05
+cache_write_5m = 1.25
+cache_write_1h = 2.50
+
+# UNPRICED (no official price): codex-auto-review, claude aliases haiku/opus/sonnet
+# (ambiguous version), gemini-* codenames.

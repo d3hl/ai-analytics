@@ -1,0 +1,7 @@
+runaway_multiplier = 3.0
+default_days = 30
+
+[plan_price]
+claude = 20
+codex = 20
+antigravity = 20
