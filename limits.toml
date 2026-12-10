@@ -1,0 +1,16 @@
+# Per-agent limit rules. five_hour: "fixed_start" | "vendor"; week: "rolling" | "vendor".
+# confirmed = false means the rule is a guess and the UI shows "rule unconfirmed".
+[claude]
+five_hour = "fixed_start"
+week = "rolling"
+confirmed = true
+
+[codex]
+five_hour = "vendor"
+week = "vendor"
+confirmed = true
+
+[antigravity]
+five_hour = "fixed_start"
+week = "rolling"
+confirmed = false
