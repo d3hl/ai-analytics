@@ -68,5 +68,26 @@ cache_read = 0.05
 cache_write_5m = 1.25
 cache_write_1h = 2.50
 
-# UNPRICED (no official price): codex-auto-review, claude aliases haiku/opus/sonnet
-# (ambiguous version), gemini-* codenames.
+# Bare Claude aliases priced as the 5.5 models (user decision 2026-12-10).
+[prices."opus"]
+input = 4.0
+output = 20.0
+cache_read = 0.20
+cache_write_5m = 5.0
+cache_write_1h = 8.0
+
+[prices."sonnet"]
+input = 2.0
+output = 10.0
+cache_read = 0.10
+cache_write_5m = 2.50
+cache_write_1h = 4.0
+
+[prices."haiku"]
+input = 0.10
+output = 0.50
+cache_read = 0.01
+cache_write_5m = 0.125
+cache_write_1h = 0.20
+
+# UNPRICED (no official price): codex-auto-review, gemini-* codenames.

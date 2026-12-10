@@ -26,8 +26,9 @@ cache of your logs: deleting it re-imports all logs but loses your saved `/usage
 ## Reading the numbers
 
 - **unpriced**: the model has no entry in `prices.toml`, so no dollar value is shown.
-  `/api/status` lists them in `unpriced_models`. Antigravity's internal Gemini models and bare
-  `opus` / `sonnet` / `haiku` aliases are unpriced by design until you add prices.
+  `/api/status` lists them in `unpriced_models`. Antigravity's internal Gemini models and
+  `codex-auto-review` are unpriced by design until you add prices. Bare Claude `opus` /
+  `sonnet` / `haiku` aliases are priced as the 5.5 models.
 - **partial**: a session or total where some turns are unpriced or have missing fields, so
   the value is a lower bound.
 - **est.** vs **vendor %**: "vendor %" is the percentage the vendor itself reported (Codex).
