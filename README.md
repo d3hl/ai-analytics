@@ -2,6 +2,10 @@
 
 Local dashboard of per-session token usage for Claude Code, Codex and Antigravity.
 
+## Install
+
+    python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+
 ## Run
 
     .venv/bin/ai-analytics serve            # http://127.0.0.1:8765, opens the browser
@@ -16,7 +20,8 @@ to the repo root; a missing file exits with an error naming the flag). The serve
 Read-only, never written: `~/.claude/projects`, `~/.codex/sessions`,
 `~/.gemini/antigravity-cli/conversations` (and its sibling `log`, for quota cut-offs).
 Our own database: `~/.local/share/ai-analytics/usage.db` (override with `--db`); it is a
-cache and can be deleted at any time.
+cache of your logs: deleting it re-imports all logs but loses your saved `/usage` readings
+(the `calibrations` table cannot be rebuilt).
 
 ## Reading the numbers
 
@@ -28,6 +33,11 @@ cache and can be deleted at any time.
 - **est.** vs **vendor %**: "vendor %" is the percentage the vendor itself reported (Codex).
   "est." is our estimate: local spend divided by a ceiling learned from your `/usage` readings
   and quota cut-offs.
+- **partial** on a Limits card: the learned ceiling was built only from windows with at most
+  10% unpriced tokens (windows above that are skipped, so they never feed a ceiling); next to a
+  "used" figure or an "est." percentage it means the current window has unpriced turns that
+  are not counted, so the figure is a lower bound. A "no usage" plan value means the agent
+  had no turns this month.
 - **tentative**: the learned ceiling rests on a single reading, so treat it as rough.
 - **rule unconfirmed**: the window rule for that agent in `limits.toml` is a guess
   (`confirmed = false`).

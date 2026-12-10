@@ -13,6 +13,7 @@ from ai_analytics.store import Store
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 PRICES = {"m": Price(1e6, 1e6, 1e6, 1e6, 1e6)}
+BASE = "http://127.0.0.1:8765"
 CONFIG = {"runaway_multiplier": 3.0, "default_days": 30,
           "plan_price": {"claude": 20, "codex": 20, "antigravity": 20}}
 
@@ -39,7 +40,7 @@ def test_status_lists_unpriced_model(env):
     store, ing, add, app = env
     add([mk("s", "a"), mk("s", "b", model="future-model-x"), mk("s", "c", model="<synthetic>"),
          mk("s", "d", model=None)])
-    c = TestClient(app)
+    c = TestClient(app, base_url=BASE)
     st = c.get("/api/status").json()
     assert st["unpriced_models"] == ["future-model-x"]
     assert set(st["agents"]) == {"claude", "codex"}
@@ -52,13 +53,13 @@ def test_prices_checked_from_prices_toml(env, tmp_path):
     p = tmp_path / "prices.toml"
     p.write_text('[anthropic]\nchecked = "2026-12-10"\n[openai]\nchecked = "2026-12-09"\n')
     app = create_app(store, ing, PRICES, CONFIG, prices_path=p)
-    assert TestClient(app).get("/api/status").json()["prices_checked"] == {
+    assert TestClient(app, base_url=BASE).get("/api/status").json()["prices_checked"] == {
         "anthropic": "2026-12-10", "openai": "2026-12-09"}
 
 
 def test_calibration_validation(env):
     env[2]([mk("s", "a", NOW - timedelta(minutes=30), 10)])  # a reading needs usage in-window
-    c = TestClient(env[3])
+    c = TestClient(env[3], base_url=BASE)
 
     def post(**kw):
         return c.post("/api/calibration", json={"agent": "claude", "window": "5h",
@@ -85,7 +86,7 @@ def test_sessions_filter_and_sort(env):
          mk("c", "3", t + timedelta(hours=2), 20, agent="codex"),
          mk("d", "4", t + timedelta(hours=3), 1, model="zzz")],
         [SessionMeta("claude", "a", "/h/proj-a", t), SessionMeta("claude", "b", "/h/proj-b", t)])
-    c = TestClient(app)
+    c = TestClient(app, base_url=BASE)
     by_value = c.get("/api/sessions?sort=value").json()
     assert [r["session_id"] for r in by_value] == ["b", "c", "a", "d"]
     assert by_value[-1]["value"] is None
@@ -98,7 +99,7 @@ def test_sessions_filter_and_sort(env):
 
 
 def test_bad_params(env):
-    c = TestClient(env[3])
+    c = TestClient(env[3], base_url=BASE)
     for u in ["/api/sessions?from=nope", "/api/projects?to=2026-13-01", "/api/sessions?sort=x",
               "/api/compare?days=0", "/api/plan-value?month=2026", "/api/sessions?agent=zz",
               "/api/sessions?limit=abc", "/api/sessions/zz/s/turns"]:
@@ -109,7 +110,7 @@ def test_bad_params(env):
 def test_to_is_inclusive_day(env):
     store, ing, add, app = env
     add([mk("a", "1", datetime(2026, 3, 1, 23, 30, tzinfo=timezone.utc))])
-    c = TestClient(app)
+    c = TestClient(app, base_url=BASE)
     assert len(c.get("/api/sessions?from=2026-03-01&to=2026-03-01").json()) == 1
     assert c.get("/api/sessions?from=2026-03-02&to=2026-03-02").json() == []
 
@@ -119,7 +120,7 @@ def test_unpriced_serialize_null(env):
     add([mk("a", "1", model="zzz"), mk("a", "2", model="zzz", sub=True),
          mk("b", "3", output=7)],
         [SessionMeta("claude", "a", "/h/un", NOW), SessionMeta("claude", "b", "/h/ok", NOW)])
-    c = TestClient(app)
+    c = TestClient(app, base_url=BASE)
     rows = {r["session_id"]: r for r in c.get("/api/sessions").json()}
     assert rows["a"]["value"] is None and rows["a"]["subagent_value"] is None
     assert rows["b"]["value"] == 7 and rows["b"]["subagent_value"] == 0
@@ -132,7 +133,7 @@ def test_unpriced_serialize_null(env):
 def test_runaways_with_median(env):
     store, ing, add, app = env
     add([mk(f"s{i}", str(i), output=1) for i in range(5)] + [mk("big", "x", output=10)])
-    out = TestClient(app).get("/api/runaways?days=30").json()
+    out = TestClient(app, base_url=BASE).get("/api/runaways?days=30").json()
     assert out["medians"]["claude"] == 1 and out["medians"]["codex"] is None
     assert [(s["session_id"], s["ratio"]) for s in out["sessions"]] == [("big", 10.0)]
 
@@ -140,7 +141,7 @@ def test_runaways_with_median(env):
 def test_plan_value_and_turns(env):
     store, ing, add, app = env
     add([mk("a", "1", output=3), mk("a", "2", output=4)])
-    c = TestClient(app)
+    c = TestClient(app, base_url=BASE)
     month = NOW.strftime("%Y-%m")
     pv = c.get(f"/api/plan-value?month={month}").json()
     assert pv["claude"]["price"] == 20 and pv["claude"]["value"] == 7
@@ -150,7 +151,7 @@ def test_plan_value_and_turns(env):
 
 
 def test_static_index(env):
-    c = TestClient(env[3])
+    c = TestClient(env[3], base_url=BASE)
     assert "<html" in c.get("/").text
     assert c.get("/static/index.html").status_code == 200
 
@@ -158,7 +159,7 @@ def test_static_index(env):
 def _scope(path):
     return {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
             "method": "GET", "path": path, "raw_path": path.encode(), "query_string": b"",
-            "headers": [], "server": ("t", 80), "client": ("c", 1), "scheme": "http",
+            "headers": [(b"host", b"127.0.0.1:8765")], "server": ("t", 80), "client": ("c", 1), "scheme": "http",
             "root_path": ""}
 
 
@@ -207,7 +208,7 @@ def test_notify_before_startup_is_noop(env):
 
 
 def test_calibration_requires_json_content_type(env):
-    c = TestClient(env[3])
+    c = TestClient(env[3], base_url=BASE)
     body = '{"agent": "claude", "window": "5h", "percent": 42}'
     r = c.post("/api/calibration", content=body, headers={"content-type": "text/plain"})
     assert r.status_code == 415
@@ -269,3 +270,11 @@ def test_begin_shutdown_ends_open_streams_while_lifespan_active(env):
             assert len(app.state.clients) == 0
 
     asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_foreign_host_header_rejected(env):
+    app = env[3]
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    assert c.get("/api/status").status_code == 200
+    assert c.get("/api/status", headers={"Host": "evil.example"}).status_code == 400
+    assert c.get("/api/status", headers={"Host": "localhost:8765"}).status_code == 200

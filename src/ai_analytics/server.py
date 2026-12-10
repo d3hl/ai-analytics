@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -363,7 +365,9 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         Route("/", index),
         Mount("/static", StaticFiles(directory=STATIC_DIR), name="static"),
     ]
-    app = Starlette(routes=routes, lifespan=lifespan)
+    # Reject foreign Host headers (DNS rebinding); the port is ignored by the middleware.
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[
+        Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])])
     app.state.notify = notify
     app.state.begin_shutdown = begin_shutdown
     app.state.clients = clients
