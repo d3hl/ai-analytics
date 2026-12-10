@@ -65,7 +65,7 @@ class LimitCard:
     window: Literal["5h", "week"]
     start: datetime | None
     resets_at: datetime | None
-    used_value: float
+    used_value: float | None  # None: the window has turns but none are priced
     used_percent: float | None
     percent_source: Literal["vendor", "ceiling", None]
     ceiling: Ceiling
@@ -249,10 +249,14 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
                     turns[a].times(now - LOOKBACK, now), LENGTH[w], now)
                 if win:
                     start, end = win
-            used = (turns[a].value(start, now) or 0.0) if start else 0.0
+            used: float | None = 0.0
+            if start:
+                used = turns[a].value(start, now)
+                if used is None and not turns[a].times(start, now):
+                    used = 0.0  # genuinely no turns; unpriced turns stay None
             if vendor_pct is not None:
                 pct, src = vendor_pct, "vendor"
-            elif ceil.value:
+            elif ceil.value and used is not None:
                 pct, src = used / ceil.value * 100, "ceiling"
             else:
                 pct, src = None, None

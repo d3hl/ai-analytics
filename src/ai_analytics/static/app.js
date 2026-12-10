@@ -67,6 +67,20 @@
     const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     return "resets in " + (d ? d + "d " + hh + "h" : hh ? hh + "h " + m + "m" : m + "m");
   }
+  // Project names: last path segment, with parent segments added only where two known paths collide.
+  const knownPaths = new Set();
+  function notePaths(list) { for (const p of list) if (p) knownPaths.add(p); }
+  const segs = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+  function plabel(path, fallback) {
+    if (!path) return fallback || "unknown";
+    const mine = segs(path);
+    for (let k = 1; k <= mine.length; k++) {
+      const cand = mine.slice(-k).join("/");
+      const clash = [...knownPaths].some((o) => o !== path && segs(o).slice(-k).join("/") === cand);
+      if (!clash) return cand;
+    }
+    return mine.join("/");
+  }
   function when(iso) { return iso ? iso.slice(0, 16).replace("T", " ") : "—"; }
   function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
   function iso(d) { return d.toISOString().slice(0, 10); }
@@ -81,6 +95,10 @@
     if (!state.from && !state.to) return state.days;
     const f = state.from ? Date.parse(state.from) : Date.now() - 365 * DAY;
     return Math.min(36500, Math.max(1, Math.ceil((Date.now() - f) / DAY) + 1));
+  }
+  // compare and runaways only accept `days`, so they run "since from" and ignore `to`.
+  function sinceLabel() {
+    return state.from || state.to ? "since " + (state.from || rangeDates().from) : state.days + "d";
   }
   function rangeLabel() {
     return state.from || state.to ? (state.from || "start") + " to " + (state.to || "today") : state.days + "d";
@@ -109,8 +127,8 @@
     status: async () => { state.status = await api("/api/status"); renderChips(); renderFootnote(); },
     limits: async () => { state.limits = await api("/api/limits"); renderIf("limits"); },
     compare: async () => { state.compare = await api("/api/compare?days=" + rangeDays()); renderIf("compare"); },
-    runaways: async () => { state.runaways = await api("/api/runaways?days=" + rangeDays()); renderIf("runaways"); },
-    projects: async () => { state.projects = await api("/api/projects?" + rangeQuery()); renderIf("projects"); },
+    runaways: async () => { state.runaways = await api("/api/runaways?days=" + rangeDays()); notePaths(state.runaways.sessions.map((x) => x.project)); renderIf("runaways"); },
+    projects: async () => { state.projects = await api("/api/projects?" + rangeQuery()); notePaths(state.projects.map((p) => p.path)); renderIf("projects"); },
     plan: async () => { state.plan = await api("/api/plan-value"); renderPlan(); },
   };
   const errors = {};
@@ -141,7 +159,7 @@
   // A panel renderer fills `box`; `big` is true in a full view.
   const panels = {
     limits: { title: "Limits", sub: () => "", render: renderLimits, shown: () => state.limits },
-    compare: { title: "Agents compared", sub: () => " · " + rangeLabel(), render: renderCompare, shown: () => state.compare },
+    compare: { title: "Agents compared", sub: () => " · " + sinceLabel(), render: renderCompare, shown: () => state.compare },
     runaways: { title: "Blew up", sub: () => " · ≥" + ((state.runaways && state.runaways.multiplier) || 3) + "× typical", render: renderRunaways, shown: () => state.runaways },
     projects: { title: "Projects", sub: () => " · " + rangeLabel(), render: renderProjects, shown: () => state.projects },
   };
@@ -167,10 +185,12 @@
     const sub = b.el.querySelector("[data-sub]");
     if (sub) sub.textContent = panels[name].sub();
     killChart(name);
+    const active = document.activeElement;
     b.body.replaceChildren();
     if (errors[name]) { b.body.append(h("div", { class: "err", role: "alert" }, errors[name])); return; }
     if (!panels[name].shown()) { b.body.append(h("div", { class: "empty" }, "Loading…")); return; }
     panels[name].render(b.body, b.big);
+    if (active && active !== document.body && b.body.contains(active)) active.focus();
   }
 
   // ----- Limits -----
@@ -197,9 +217,19 @@
     body.append(wrap);
   }
   function limitRow(c) {
+    const wl = h("div", { class: "wlabel" }, c.window);
+    const readings = h("span", null, plural(c.ceiling.n_readings, "reading") + ", " + plural(c.ceiling.n_cutoffs, "cut-off"));
+    // Vendor-reported window that has already reset: no active window, so no usage figure.
+    if (c.percent_source === "vendor" && !c.resets_at) {
+      return h("div", { class: "lrow" }, wl, h("div", null,
+        h("div", null, h("strong", null, "no active window"), " ", h("span", { class: "tag plain", title: "The vendor's last window has reset; usage shows again with the next reading" }, "vendor %")),
+        h("div", { class: "bar nofill", role: "img", "aria-label": c.window + " window: no active window" }),
+        h("div", { class: "lmeta" }, c.ceiling.value != null ? h("span", null, "ceiling ", h("strong", null, usd(c.ceiling.value))) : null, readings)));
+    }
     const pct = c.used_percent;
     const hasCeil = c.ceiling.value != null;
     const scale = Math.max(100, pct || 0);
+    const usedNode = c.used_value == null ? unpriced("Usage in this window has no list price") : usd(c.used_value);
     const bar = h("div", {
       class: "bar" + (pct == null ? " nofill" : ""), role: "img",
       "aria-label": c.window + " window: " + (pct == null ? "no percentage yet" : Math.round(pct) + " percent used"),
@@ -214,15 +244,17 @@
         ? [h("strong", null, Math.round(pct) + "%"), " ",
            h("span", { class: "tag plain", title: c.percent_source === "vendor" ? "Reported by the vendor" : "Estimated from the learned ceiling" },
              c.percent_source === "vendor" ? "vendor %" : "est.")]
-        : [h("strong", null, usd(c.used_value)), " used, no ceiling yet"]);
+        : [h("strong", null, usedNode), " used", hasCeil ? "" : ", no ceiling yet"]);
     const meta = h("div", { class: "lmeta" },
-      pct != null ? h("span", null, h("strong", null, usd(c.used_value)), " used") : null,
+      pct != null ? h("span", null, h("strong", null, usedNode), " used") : null,
       hasCeil ? h("span", null, "ceiling ", h("strong", null, usd(c.ceiling.value)), c.ceiling.tentative ? " (tentative)" : "") : null,
-      h("span", null, plural(c.ceiling.n_readings, "reading") + ", " + plural(c.ceiling.n_cutoffs, "cut-off")),
+      readings,
       c.resets_at ? h("span", { "data-reset": c.resets_at }, countdown(c.resets_at)) : null);
-    return h("div", { class: "lrow" }, h("div", { class: "wlabel" }, c.window), h("div", null, head, bar, meta));
+    return h("div", { class: "lrow" }, wl, h("div", null, head, bar, meta));
   }
+  const calibForms = {};   // one form per agent, reused across re-renders so typing and focus survive live refresh
   function calibForm(agent) {
+    if (calibForms[agent]) return calibForms[agent];
     const pid = "cp-" + agent, wid = "cw-" + agent;
     const msg = h("div", { class: "msg", role: "status", "aria-live": "polite" });
     const input = h("input", { type: "number", id: pid, min: "0.1", max: "100", step: "any", required: true, inputmode: "decimal" });
@@ -240,8 +272,8 @@
         state.calibrated[agent] = Date.now();
         await load(["limits"]);
         // the card was rebuilt; report on the fresh form
-        const fresh = document.getElementById("cm-" + agent);
-        if (fresh) { fresh.className = "msg good"; fresh.textContent = "Saved " + input.value + "% of " + win.value + "."; }
+        msg.className = "msg good"; msg.textContent = "Saved " + input.value + "% of " + win.value + ".";
+        input.value = "";
       } catch (err) {
         msg.className = "msg bad"; msg.textContent = err.message;
       }
@@ -250,6 +282,7 @@
       h("button", { type: "submit" }, "Save reading"));
     msg.id = "cm-" + agent;
     form.append(msg);
+    calibForms[agent] = form;
     return form;
   }
 
@@ -267,7 +300,7 @@
     body.append(stats);
     const dates = [...new Set(AGENTS.flatMap((a) => data[a].daily.map((d) => d.date)))].sort();
     if (!dates.length) { body.append(h("div", { class: "empty" }, "No sessions in this range.")); return; }
-    const canvas = h("canvas", { role: "img", "aria-label": "Daily API value per agent, " + rangeLabel() + ". Numbers are in the table below." });
+    const canvas = h("canvas", { role: "img", "aria-label": "Daily API value per agent, " + sinceLabel() + ". Numbers are in the table below." });
     body.append(h("div", { class: "chartbox" }, canvas));
     const idx = Object.fromEntries(AGENTS.map((a) => [a, Object.fromEntries(data[a].daily.map((d) => [d.date, d.value]))]));
     makeChart("compare", canvas, {
@@ -300,7 +333,7 @@
     for (const s of shown) {
       ul.append(h("li", null, h("a", { href: sessionHref(s.agent, s.session_id) },
         h("span", { class: "proj", title: s.project || "unknown project" },
-          h("span", { class: "dot c-" + s.agent, title: NAMES[s.agent] }), NAMES[s.agent], h("span", { class: "sep" }, " · "), s.label || "unknown"),
+          h("span", { class: "dot c-" + s.agent, title: NAMES[s.agent] }), NAMES[s.agent], h("span", { class: "sep" }, " · "), plabel(s.project, s.label)),
         h("span", { class: "num", title: "tokens" }, compact(s.tokens) + " tok"),
         h("span", { class: "num" }, money(s.value, s.partial)),
         h("span", { class: "num ratio", title: "Times the typical session for this agent" }, Math.round(s.ratio) + "×"))));
@@ -321,7 +354,7 @@
     const canvas = h("canvas", { role: "img", "aria-label": "API value per project, stacked by agent. Numbers are in the table below." });
     const hgt = Math.max(rows.length * 28 + 50, big ? 300 : 240);
     body.append(h("div", { class: "chartbox tall", style: "height:" + hgt + "px" }, canvas));
-    const labels = rows.map((r) => r.label + (r.partial ? " *" : ""));
+    const labels = rows.map((r) => plabel(r.path, r.label) + (r.partial ? " *" : ""));
     makeChart("projects", canvas, {
       type: "bar",
       data: { labels, datasets: AGENTS.filter((a) => rows.some((r) => a in r.values)).map((a) => ({
@@ -339,7 +372,7 @@
     });
     body.append(h("p", { class: "note" }, "* partial: some sessions are unpriced and not counted."));
     const tr = rows.map((r) => h("tr", null,
-      h("td", { title: r.path || "unknown project" }, r.label, r.partial ? partialTag() : null),
+      h("td", { title: r.path || "unknown project" }, plabel(r.path, r.label), r.partial ? partialTag() : null),
       AGENTS.map((a) => h("td", { class: "num" }, a in r.values ? money(r.values[a]) : "—"))));
     body.append(h("details", big ? { open: true } : null, h("summary", null, "Values by project"),
       h("div", { class: "tablewrap" }, h("table", null,
@@ -445,7 +478,7 @@
         onclick: () => { location.hash = sessionHref(r.agent, r.session_id); },
         onkeydown: (e) => { if (e.key === "Enter") location.hash = sessionHref(r.agent, r.session_id); } },
         h("td", null, h("span", { class: "dot c-" + r.agent }), NAMES[r.agent]),
-        h("td", { title: r.project || "unknown project" }, r.label || "unknown"),
+        h("td", { title: r.project || "unknown project" }, plabel(r.project, r.label)),
         h("td", null, when(r.started)), h("td", { class: "num" }, r.turns), h("td", { class: "num" }, compact(r.tokens)),
         h("td", { class: "num" }, money(r.value, r.partial)),
         h("td", { class: "num" }, money(r.subagent_value)))));
@@ -465,6 +498,7 @@
         if (s.agent) q.set("agent", s.agent);
         if (s.project) q.set("project", s.project);
         s.rows = await api("/api/sessions?" + q);
+        notePaths(s.rows.map((x) => x.project));
         paint();
       } catch (e) { info.textContent = e.message; }
     }
@@ -478,7 +512,8 @@
     // project filter options come from the projects endpoint (full path as value)
     try {
       const ps = state.projects || await api("/api/projects?" + rangeQuery());
-      for (const p of ps) if (p.path) projSel.append(h("option", { value: p.path, title: p.path }, p.label));
+      notePaths(ps.map((p) => p.path));
+      for (const p of ps) if (p.path) projSel.append(h("option", { value: p.path, title: p.path }, plabel(p.path, p.label)));
       projSel.value = s.project;
     } catch (e) { /* filter stays "All projects" */ }
     await fetchRows();

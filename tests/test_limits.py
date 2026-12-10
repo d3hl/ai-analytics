@@ -87,6 +87,16 @@ def test_week_rolling_and_unpriced_skipped(tmp_path):
     assert card(limit_cards(s2, PRICES, NOW), "claude", "5h").ceiling.value is None
 
 
+def test_unpriced_window_usage_is_none_not_zero(tmp_path):
+    s = build(tmp_path, [mk("u", NOW - 1 * H, 99, model="x")])
+    cards = limit_cards(s, PRICES, NOW)
+    for w in ("5h", "week"):
+        c = card(cards, "claude", w)
+        assert c.used_value is None and c.used_percent is None
+    # no turns at all is a genuine zero
+    assert card(limit_cards(s, PRICES, NOW), "codex", "week").used_value == 0.0
+
+
 def test_cutoff_feeds_5h_ceiling(tmp_path):
     t = NOW - 2 * H
     s = build(tmp_path, [mk("a", t, 8, agent="antigravity")],
