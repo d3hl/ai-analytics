@@ -8,10 +8,25 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from .models import Agent
-from .parsers import claude, codex
+from .parsers import antigravity, claude, codex
 from .store import Store
 
-PARSERS: dict = {"claude": claude, "codex": codex}  # Task 6 adds antigravity
+PARSERS: dict = {"claude": claude, "codex": codex, "antigravity": antigravity}
+
+
+@dataclass(frozen=True)
+class ExtraSource:
+    agent: Agent
+    root_of: Callable[[Path], Path]  # derives this source's root from the agent's main root
+    globs: list
+    parse: Callable
+
+
+# Additional per-agent file sources (Antigravity quota cut-offs live in ~/.gemini/.../log).
+EXTRA_SOURCES = [
+    ExtraSource("antigravity", lambda root: root.parent / "log", antigravity.LOG_GLOBS,
+                antigravity.parse_quota_log),
+]
 LIVE_WINDOW = timedelta(minutes=10)
 
 
@@ -63,35 +78,49 @@ class Ingestor:
         self._errors: dict[Path, str] = {}  # per-file latest hard error
         self._warnings: dict[Path, tuple[str, int]] = {}  # per-file parse errors with some turns
 
-    def matches(self, agent: Agent, path: Path) -> bool:
-        """True if path (-wal/-shm mapped to .db) matches one of the parser's GLOBS."""
+    def _sources(self, agent: Agent) -> list[tuple[Path, list, Callable]]:
+        """(root, globs, parse_fn) for the agent's main parser plus any extra sources."""
         mod, root = PARSERS.get(agent), self.roots.get(agent)
         if mod is None or root is None:
-            return False
+            return []
+        out = [(root, mod.GLOBS, mod.parse)]
+        out += [(x.root_of(root), x.globs, x.parse) for x in EXTRA_SOURCES if x.agent == agent]
+        return out
+
+    def watch_roots(self) -> list[tuple[Agent, Path]]:
+        return [(a, r) for a in self.roots for r, _, _ in self._sources(a)]
+
+    def _source_for(self, agent: Agent, path: Path):
         path = _canon(agent, path)
-        try:
-            parts = path.relative_to(root).parts
-        except ValueError:
-            return False
-        for g in mod.GLOBS:
-            gp = g.split("/")
-            if len(gp) == len(parts) and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts, gp)):
-                return True
-        return False
+        for root, globs, fn in self._sources(agent):
+            try:
+                parts = path.relative_to(root).parts
+            except ValueError:
+                continue
+            for g in globs:
+                gp = g.split("/")
+                if len(gp) == len(parts) and all(
+                    fnmatch.fnmatchcase(a, b) for a, b in zip(parts, gp)
+                ):
+                    return fn
+        return None
+
+    def matches(self, agent: Agent, path: Path) -> bool:
+        """True if path (-wal/-shm mapped to .db) matches one of the parser's GLOBS."""
+        return self._source_for(agent, path) is not None
 
     def _files(self, agent: Agent) -> list[Path]:
-        mod = PARSERS.get(agent)
-        root = self.roots.get(agent)
-        if mod is None or root is None or not root.is_dir():
-            return []
         seen: dict[Path, float] = {}
-        for g in mod.GLOBS:
-            for p in root.glob(g):
-                try:
-                    if p.is_file():
-                        seen[p] = p.stat().st_mtime
-                except OSError:
-                    continue
+        for root, globs, _ in self._sources(agent):
+            if not root.is_dir():
+                continue
+            for g in globs:
+                for p in root.glob(g):
+                    try:
+                        if p.is_file():
+                            seen[p] = p.stat().st_mtime
+                    except OSError:
+                        continue
         return sorted(seen, key=lambda p: seen[p], reverse=True)
 
     def _refresh_state(self, agent: Agent) -> None:
@@ -119,11 +148,9 @@ class Ingestor:
             return n
 
     def _ingest_file(self, agent: Agent, path: Path) -> int:
-        mod = PARSERS.get(agent)
-        if mod is None:
-            return 0
         path = _canon(agent, path)
-        if not self.matches(agent, path):
+        parse_fn = self._source_for(agent, path)
+        if parse_fn is None:
             return 0
         key = str(path)
         try:
@@ -138,7 +165,7 @@ class Ingestor:
                 cursor = 0
             if cursor > size:
                 cursor = 0
-            r = mod.parse(path, cursor)
+            r = parse_fn(path, cursor)
             n = self.store.add(r)
             self.store.set_cursor(key, r.new_cursor, size)
         except Exception as e:  # noqa: BLE001 - parser failures must not abort scan

@@ -70,7 +70,7 @@ def start_watcher(
                     queue(self.agent, Path(str(p)))
 
     obs = Observer()
-    for agent, root in ingestor.roots.items():
+    for agent, root in ingestor.watch_roots():
         if root.is_dir():
             obs.schedule(H(agent), str(root), recursive=True)
     obs.start()
