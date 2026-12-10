@@ -293,8 +293,7 @@ def parse(path: Path, cursor: int) -> ParseResult:
         try:
             gens.append(_decode_gen(idx, data))
         except _NoTokens:
-            if idx >= cursor:
-                notokens += 1
+            notokens += 1  # counted over ALL generations so the notice survives incremental parses
         except _Bad as e:
             if idx >= cursor:
                 errors.append(f"{path.name}: gen {idx}: {e}")

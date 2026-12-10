@@ -1,3 +1,4 @@
+import pytest
 import os
 import shutil
 import sqlite3
@@ -422,3 +423,40 @@ def test_ingestor_tokenless_db_is_not_error_state(tmp_path):
     assert st.state != "error"
     assert st.last_error == "1 conversations without token data"
     assert st.error_count == 1
+
+
+def test_tokenless_notice_survives_incremental_parse(tmp_path):
+    p = tmp_path / f"{CONV}.db"
+    make_db(p, [(0, gen_blob(inp=None, out=None, rid="a", last_step=0)),
+                (1, gen_blob(inp=None, out=None, rid="b", last_step=2))],
+            [(1, 15, step_meta("a", 1796760000)), (3, 15, step_meta("b", 1796760100))])
+    r = antigravity.parse(p, 2)
+    assert len(r.warnings) == 1 and "2 generation(s) without token counts" in r.warnings[0]
+
+
+def test_tokenless_notice_persists_across_restart(tmp_path, monkeypatch):
+    conv = tmp_path / "conversations"
+    conv.mkdir()
+    make_db(conv / f"{CONV}.db", [(0, gen_blob(inp=None, out=None, rid="a", last_step=0))],
+            [(1, 15, step_meta("a", 1796760000))])
+    db = tmp_path / "t.db"
+    Ingestor(Store(db), {"antigravity": conv}).scan()
+    store2 = Store(db)
+    ing2 = Ingestor(store2, {"antigravity": conv})
+    monkeypatch.setattr(antigravity, "parse", lambda *a: pytest.fail("re-parsed"))
+    ing2.scan()
+    st = ing2.status["antigravity"]
+    assert st.last_error == "1 conversations without token data" and st.error_count == 1
+
+
+def test_store_migrates_cursors_without_note(tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE cursors (source TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL)")
+    c.execute("INSERT INTO cursors VALUES ('x', 1, 2)")
+    c.commit(); c.close()
+    s = Store(db)
+    assert s.get_cursor("x") == (1, 2) and s.get_notes() == {}
+    s.set_cursor("x", 1, 2, "n")
+    assert s.get_notes() == {"x": "n"}

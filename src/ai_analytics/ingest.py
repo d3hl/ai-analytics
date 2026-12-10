@@ -77,7 +77,9 @@ class Ingestor:
         self._lock = threading.RLock()
         self._errors: dict[Path, str] = {}  # per-file latest hard error
         self._warnings: dict[Path, tuple[str, int]] = {}  # per-file parse errors with some turns
-        self._notices: dict[Path, str] = {}  # per-file data facts (e.g. no token counts)
+        # per-file data facts (e.g. no token counts); persisted in the cursors table
+        self._notices: dict[Path, str] = {s: n for s, n in
+                                          ((Path(k), v) for k, v in store.get_notes().items())}
 
     def _sources(self, agent: Agent) -> list[tuple[Path, list, Callable]]:
         """(root, globs, parse_fn) for the agent's main parser plus any extra sources."""
@@ -178,7 +180,7 @@ class Ingestor:
             if r.errors and r.new_cursor == cursor and not r.turns:
                 pass  # failed read (e.g. locked DB): leave size unrecorded so the next tick retries
             else:
-                self.store.set_cursor(key, r.new_cursor, size)
+                self.store.set_cursor(key, r.new_cursor, size, r.warnings[0] if r.warnings else None)
         except Exception as e:  # noqa: BLE001 - parser failures must not abort scan
             self._errors[path] = f"{type(e).__name__}: {str(e)[:100]}"
             return 0

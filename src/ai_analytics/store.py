@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS vendor_limits (
     PRIMARY KEY (agent, ts, window_minutes)
 );
 CREATE TABLE IF NOT EXISTS cursors (
-    source TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL
+    source TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, note TEXT
 );
 CREATE TABLE IF NOT EXISTS calibrations (
     agent TEXT NOT NULL, window TEXT NOT NULL, ts TEXT NOT NULL, percent REAL NOT NULL
@@ -57,6 +57,9 @@ class Store:
         self._lock = threading.Lock()
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(_SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(cursors)")}
+        if "note" not in cols:  # DB created before per-file notices existed
+            self.conn.execute("ALTER TABLE cursors ADD COLUMN note TEXT")
         self.conn.commit()
 
     def reader(self) -> sqlite3.Connection:
@@ -126,13 +129,21 @@ class Store:
             ).fetchone()
         return (row[0], row[1]) if row else None
 
-    def set_cursor(self, source: str, offset: int, size: int) -> None:
+    def set_cursor(self, source: str, offset: int, size: int, note: str | None = None) -> None:
+        """Record the parse position; `note` is the file's current data notice (None clears)."""
         with self._lock, self.conn:
             self.conn.execute(
-                "INSERT INTO cursors VALUES (?,?,?) ON CONFLICT(source)"
-                " DO UPDATE SET offset=excluded.offset, size=excluded.size",
-                (source, offset, size),
+                "INSERT INTO cursors (source, offset, size, note) VALUES (?,?,?,?)"
+                " ON CONFLICT(source) DO UPDATE SET offset=excluded.offset,"
+                " size=excluded.size, note=excluded.note",
+                (source, offset, size, note),
             )
+
+    def get_notes(self) -> dict[str, str]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT source, note FROM cursors WHERE note IS NOT NULL").fetchall()
+        return dict(rows)
 
     def add_calibration(self, agent: Agent, window: str, ts: datetime, percent: float) -> None:
         with self._lock, self.conn:
