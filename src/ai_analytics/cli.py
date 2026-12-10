@@ -71,6 +71,24 @@ def _open_when_listening(port: int) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+class _Server(uvicorn.Server):
+    """End SSE streams on the first exit signal; uvicorn waits on connections before lifespan."""
+
+    def __init__(self, config, on_exit):
+        super().__init__(config)
+        self._on_exit = on_exit
+
+    def handle_exit(self, sig, frame):
+        self._on_exit()
+        super().handle_exit(sig, frame)
+
+
+def _serve(app, port: int) -> None:
+    config = uvicorn.Config(app, host=HOST, port=port, log_level="info",
+                            timeout_graceful_shutdown=3)
+    _Server(config, app.state.begin_shutdown).run()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     for flag, path in (("--prices", args.prices), ("--config", args.config),
@@ -88,8 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_open:
         _open_when_listening(args.port)
     try:
-        uvicorn.run(app, host=HOST, port=args.port, log_level="info",
-                    timeout_graceful_shutdown=3)
+        _serve(app, args.port)
     finally:
         stop()
     return 0

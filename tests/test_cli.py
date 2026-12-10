@@ -3,7 +3,9 @@ from ai_analytics import cli
 
 def test_serve_binds_localhost_only(monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: seen.update(kw))
+    monkeypatch.setattr(cli.uvicorn.Server, "run", lambda self: seen.update(
+        host=self.config.host, port=self.config.port,
+        timeout_graceful_shutdown=self.config.timeout_graceful_shutdown))
     monkeypatch.setattr(cli, "_start_background", lambda *a, **k: (lambda: None))
     rc = cli.main(["serve", "--db", str(tmp_path / "u.db"), "--no-open", "--port", "8799"])
     assert rc == 0

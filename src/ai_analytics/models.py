@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -58,3 +58,4 @@ class ParseResult:
     new_cursor: int
     errors: list[str]
     fields_provided: frozenset[str]  # e.g. {"input", "output", "cache_read", ...}
+    warnings: list[str] = field(default_factory=list)  # data facts, not parse failures

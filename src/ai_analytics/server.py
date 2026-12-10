@@ -129,6 +129,22 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         except RuntimeError:  # loop already closed (watcher outliving shutdown)
             pass
 
+    def _end_streams() -> None:
+        state["closing"] = True
+        for q in list(clients):
+            q.put_nowait(None)  # sentinel: end the SSE generator
+
+    def begin_shutdown() -> None:
+        """Thread-safe: end every open SSE stream (call before the server waits on connections)."""
+        loop = state["loop"]
+        state["closing"] = True
+        if loop is None:
+            return
+        try:
+            loop.call_soon_threadsafe(_end_streams)
+        except RuntimeError:
+            pass
+
     @asynccontextmanager
     async def lifespan(app):
         state["loop"] = asyncio.get_running_loop()
@@ -136,9 +152,7 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
         try:
             yield
         finally:
-            state["closing"] = True
-            for q in list(clients):
-                q.put_nowait(None)  # sentinel: end the SSE generator
+            _end_streams()
             state["loop"] = None
 
     def sub_stats(rows_pairs):
@@ -302,6 +316,8 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
             state["loop"] = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
         clients.add(q)
+        if state["closing"]:
+            q.put_nowait(None)
 
         async def stream():
             try:
@@ -349,5 +365,6 @@ def create_app(store, ingestor, prices, config, *, ping_interval: float = 15.0,
     ]
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.notify = notify
+    app.state.begin_shutdown = begin_shutdown
     app.state.clients = clients
     return app

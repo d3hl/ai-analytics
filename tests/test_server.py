@@ -243,3 +243,29 @@ def test_sse_ends_on_shutdown_and_notify_after_is_noop(env):
     asyncio.run(asyncio.wait_for(run(), 10))
     app.state.notify({"claude"})  # loop is closed now: must not raise
     assert app.state.notify is not None
+
+
+def test_begin_shutdown_ends_open_streams_while_lifespan_active(env):
+    import threading
+    app = env[3]
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            disconnect = asyncio.Event()
+            started = asyncio.Event()
+
+            async def receive():
+                await disconnect.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(msg):
+                if msg["type"] == "http.response.body":
+                    started.set()
+
+            task = asyncio.create_task(app(_scope("/events"), receive, send))
+            await asyncio.wait_for(started.wait(), 2)
+            threading.Thread(target=app.state.begin_shutdown).start()
+            await asyncio.wait_for(task, 2)  # ended without disconnect or lifespan exit
+            assert len(app.state.clients) == 0
+
+    asyncio.run(asyncio.wait_for(run(), 10))

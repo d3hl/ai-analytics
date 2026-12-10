@@ -33,6 +33,10 @@ FIELDS = frozenset({"input", "output", "cache_read", "reasoning"})
 PLANNER = 15
 
 
+class _NoTokens(ValueError):
+    """Generation carries no token counts: a data fact, not a decode failure."""
+
+
 class _Bad(ValueError):
     """Malformed protobuf or missing field. Messages are static and content-free."""
 
@@ -215,7 +219,7 @@ def _decode_gen(idx: int, data) -> _Gen:
     uf = _fields(u)
     inp, out = _get(uf, 2, 0), _get(uf, 3, 0)
     if inp is None and out is None:
-        raise _Bad("no token counts")
+        raise _NoTokens("no token counts")
     g = _Gen()
     g.idx = idx
     g.rid = _str(_get(uf, 7, 2))
@@ -284,9 +288,13 @@ def parse(path: Path, cursor: int) -> ParseResult:
             continue
 
     gens: list[_Gen] = []
+    notokens = 0
     for idx, data in gen_rows:
         try:
             gens.append(_decode_gen(idx, data))
+        except _NoTokens:
+            if idx >= cursor:
+                notokens += 1
         except _Bad as e:
             if idx >= cursor:
                 errors.append(f"{path.name}: gen {idx}: {e}")
@@ -326,7 +334,8 @@ def parse(path: Path, cursor: int) -> ParseResult:
 
     top = max((i for i, _ in gen_rows), default=cursor - 1) + 1
     new_cursor = max(cursor, min(pending) if pending else top)
-    return ParseResult(turns, sessions, [], [], new_cursor, errors, FIELDS)
+    warnings = [f"{path.name}: {notokens} generation(s) without token counts"] if notokens else []
+    return ParseResult(turns, sessions, [], [], new_cursor, errors, FIELDS, warnings)
 
 
 # --- quota log ------------------------------------------------------------------

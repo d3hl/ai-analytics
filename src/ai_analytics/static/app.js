@@ -408,8 +408,8 @@
             h("progress", { max: st.total || 1, value: st.done, "aria-label": NAMES[a] + " import progress" }));
         }
         if (st.state === "error" || st.last_error) {
-          chip.append(h("div", { class: "errtext", role: "alert" }, st.last_error || "error",
-            st.error_count > 1 ? " (" + st.error_count + " errors)" : ""));
+          chip.append(h("div", st.state === "error" ? { class: "errtext", role: "alert" } : { class: "meta", title: "warning" }, st.last_error || "error",
+            st.state === "error" && st.error_count > 1 ? " (" + st.error_count + " errors)" : ""));
         }
         const f = new Set(st.fields), notes = [];
         if (!f.size) notes.push(st.total > 0 && st.done >= st.total ? "no token data" : "no data yet");

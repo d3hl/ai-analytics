@@ -77,6 +77,7 @@ class Ingestor:
         self._lock = threading.RLock()
         self._errors: dict[Path, str] = {}  # per-file latest hard error
         self._warnings: dict[Path, tuple[str, int]] = {}  # per-file parse errors with some turns
+        self._notices: dict[Path, str] = {}  # per-file data facts (e.g. no token counts)
 
     def _sources(self, agent: Agent) -> list[tuple[Path, list, Callable]]:
         """(root, globs, parse_fn) for the agent's main parser plus any extra sources."""
@@ -125,7 +126,7 @@ class Ingestor:
 
     def _refresh_state(self, agent: Agent) -> None:
         st = self.status.setdefault(agent, AgentStatus())
-        for d in (self._errors, self._warnings):
+        for d in (self._errors, self._warnings, self._notices):
             for p in [p for p in d if not p.exists()]:
                 del d[p]
         errs = [m for p, m in self._errors.items() if p.is_relative_to(self.roots[agent])] \
@@ -136,8 +137,15 @@ class Ingestor:
             return
         warns = [w for p, w in self._warnings.items() if p.is_relative_to(self.roots[agent])] \
             if agent in self.roots else []
-        st.last_error = warns[-1][0] if warns else None
-        st.error_count = sum(c for _, c in warns)
+        notes = [p for p in self._notices if p.is_relative_to(self.roots[agent])] \
+            if agent in self.roots else []
+        if warns:
+            st.last_error = warns[-1][0]
+        elif notes:
+            st.last_error = f"{len(notes)} conversations without token data"
+        else:
+            st.last_error = None
+        st.error_count = sum(c for _, c in warns) + len(notes)
         now = datetime.now(timezone.utc)
         st.state = "live" if st.last_seen and now - st.last_seen < LIVE_WINDOW else "idle"
 
@@ -175,6 +183,10 @@ class Ingestor:
             self._errors[path] = f"{type(e).__name__}: {str(e)[:100]}"
             return 0
         self._errors.pop(path, None)
+        if r.warnings:
+            self._notices[path] = r.warnings[0]
+        else:
+            self._notices.pop(path, None)
         if r.errors:
             msg = f"{len(r.errors)} parse error(s): {r.errors[0][:100]}"
             if r.turns:

@@ -80,7 +80,10 @@ def test_week_rolling_and_unpriced_skipped(tmp_path):
     s = build(tmp_path, [mk("a", NOW - 3 * 24 * H, 5), mk("u", NOW - 1 * H, 99, model="x")])
     s.add_calibration("claude", "week", NOW - 1 * H, 50.0)
     c = card(limit_cards(s, PRICES, NOW), "claude", "week")
-    assert c.used_value == 5.0 and c.ceiling.value == pytest.approx(10.0)
+    assert c.used_value == 5.0 and c.ceiling.value is None  # window holds an unpriced turn
+    s1 = build(tmp_path / "p", [mk("a", NOW - 3 * 24 * H, 5), mk("u", NOW + H, 99, model="x")])
+    s1.add_calibration("claude", "week", NOW - 1 * H, 50.0)
+    assert card(limit_cards(s1, PRICES, NOW), "claude", "week").ceiling.value == pytest.approx(10.0)
     # window containing only unpriced turns yields no sample
     s2 = build(tmp_path / "x", [mk("u", NOW - 1 * H, 99, model="x")])
     s2.add_calibration("claude", "5h", NOW, 50.0)
@@ -172,3 +175,12 @@ def test_fixed_start_continuous_chain_anchors_at_first_turn():
     assert fixed_start_window(cont, 5 * H, NOW)[0] == NOW - 4 * H
     # same turns minus the first: a different phase, showing the dependence on the anchor
     assert fixed_start_window(cont[1:], 5 * H, NOW)[0] == NOW - 2 * H
+
+
+def test_window_with_any_unpriced_turn_yields_no_sample(tmp_path):
+    t = NOW - 2 * H
+    s = build(tmp_path, [mk("a", t, 8, agent="antigravity"),
+                         mk("b", t + H // 2, 5, agent="antigravity", model="unknown")],
+              cutoffs=[Cutoff("antigravity", "", t + H, "quota")])
+    c = card(limit_cards(s, PRICES, NOW), "antigravity", "5h")
+    assert c.ceiling.value is None and c.ceiling.n_cutoffs == 0

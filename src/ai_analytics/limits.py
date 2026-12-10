@@ -108,6 +108,9 @@ class _Turns:
     def times(self, lo: datetime, hi: datetime) -> list[datetime]:
         return self.ts[bisect_left(self.ts, lo):bisect_right(self.ts, hi)]
 
+    def has_unpriced(self, lo: datetime, hi: datetime) -> bool:
+        return any(v is None for v in self.vals[bisect_left(self.ts, lo):bisect_right(self.ts, hi)])
+
     def value(self, lo: datetime, hi: datetime) -> float | None:
         """Sum of priced turns with lo <= ts <= hi; None if there are none."""
         vs = [v for v in self.vals[bisect_left(self.ts, lo):bisect_right(self.ts, hi)]
@@ -220,6 +223,8 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
         win = window_at(a, w, ts, hint)
         if win is None:
             continue
+        if turns[a].has_unpriced(win[0], ts):
+            continue  # a partial window cannot yield a dollar ceiling
         v = turns[a].value(win[0], ts)
         if v is None:
             continue

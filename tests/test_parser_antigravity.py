@@ -399,3 +399,26 @@ def test_wal_copy_retries_once_on_torn_pair(tmp_path, monkeypatch):
     monkeypatch.setattr(antigravity, "_query", broken)
     r = antigravity.parse(p, 0)
     assert r.errors and r.new_cursor == 0
+
+
+def test_tokenless_generations_are_warnings_not_errors(tmp_path):
+    p = tmp_path / f"{CONV}.db"
+    make_db(p, [(0, gen_blob(inp=None, out=None, rid="a", last_step=0)),
+                (1, gen_blob(inp=None, out=None, rid="b", last_step=2))],
+            [(1, 15, step_meta("a", 1796760000)), (3, 15, step_meta("b", 1796760100))])
+    r = antigravity.parse(p, 0)
+    assert r.errors == [] and r.turns == []
+    assert len(r.warnings) == 1 and "2 generation(s) without token counts" in r.warnings[0]
+
+
+def test_ingestor_tokenless_db_is_not_error_state(tmp_path):
+    conv = tmp_path / "conversations"
+    conv.mkdir()
+    make_db(conv / f"{CONV}.db", [(0, gen_blob(inp=None, out=None, rid="a", last_step=0))],
+            [(1, 15, step_meta("a", 1796760000))])
+    ing = Ingestor(Store(tmp_path / "t.db"), {"antigravity": conv})
+    ing.scan()
+    st = ing.status["antigravity"]
+    assert st.state != "error"
+    assert st.last_error == "1 conversations without token data"
+    assert st.error_count == 1
