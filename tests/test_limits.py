@@ -127,3 +127,34 @@ def test_over_100_not_clamped(tmp_path):
     c = card(limit_cards(s, PRICES, NOW), "claude", "5h")
     assert c.ceiling.value == pytest.approx(20.0)
     assert c.used_percent == pytest.approx(150.0)
+
+
+def test_codex_week_cutoff_lands_in_week(tmp_path):
+    t = NOW - 2 * H
+    s = build(tmp_path, [mk("a", t, 9, agent="codex")], cutoffs=[
+        Cutoff("codex", "s", t + H, "10080-minute window reached 100% of limit")])
+    cards = limit_cards(s, PRICES, NOW)
+    assert card(cards, "codex", "week").ceiling.n_cutoffs == 1
+    assert card(cards, "codex", "week").ceiling.value == 9.0
+    assert card(cards, "codex", "5h").ceiling.n_cutoffs == 0
+
+
+def test_codex_100_percent_is_one_sample(tmp_path):
+    resets = NOW + 2 * H
+    start = resets - timedelta(minutes=300)
+    s = build(tmp_path, [mk("a", start + H, 6, agent="codex")],
+              cutoffs=[Cutoff("codex", "s", NOW - H, "300-minute window reached 100% of limit")],
+              vlimits=[VendorLimit("codex", NOW - H, 300, 100.0, resets)])
+    c = card(limit_cards(s, PRICES, NOW), "codex", "5h")
+    assert c.ceiling.n_readings + c.ceiling.n_cutoffs == 1 and c.ceiling.tentative
+
+
+def test_fixed_start_anchors_after_gap():
+    # continuous: starts at first turn
+    cont = [NOW - 10 * H + i * 2 * H for i in range(5)]
+    assert fixed_start_window(cont, 5 * H, NOW)[0] == NOW - 4 * H  # phase follows the walk from the first turn
+    # gap >= 5h before the 3rd turn: anchored there regardless of earlier phase
+    t = [NOW - 20 * H, NOW - 19 * H, NOW - 9 * H, NOW - 8 * H, NOW - 5 * H, NOW - 1 * H]
+    assert fixed_start_window(t, 5 * H, NOW)[0] == NOW - 5 * H
+    t2 = [NOW - 30 * H, NOW - 28 * H, NOW - 5 * H, NOW - 4 * H]
+    assert fixed_start_window(t2, 5 * H, NOW)[0] == NOW - 5 * H

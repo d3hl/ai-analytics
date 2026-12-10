@@ -12,14 +12,21 @@ Rulings:
   start = resets_at - window_minutes. "week": rolling 7 days ending at the timestamp,
   or the vendor window. Vendor-rule agents fall back to fixed/rolling when no vendor
   row covers a sample timestamp.
-- Cutoffs feed the "5h" ceiling only. Codex cutoffs store no window context, so they
-  are attributed to "5h" as well; Claude and Antigravity cutoffs count for "5h".
+- Cutoffs feed the ceiling of their window. Codex cutoff messages read
+  "{N}-minute window reached ..."; N picks the window (300 -> "5h", 10080 -> "week").
+  Codex messages without a window ("hit your usage limit") and all Claude/Antigravity
+  cutoffs count for "5h". A Codex cutoff whose window already has a vendor sample
+  (same reset period) is the same event and adds no second sample.
+- Fixed-start walks anchor at the first turn after a gap >= the window length (a true
+  boundary). If there is no such gap in the 8-day lookback, the walk starts at the first
+  lookback turn, which is an approximation (phase may be shifted).
 - Codex vendor-derived samples: at most one per (window_minutes, resets_at), the latest
   reading with used_percent >= 5.
 - Nothing is clamped: usage above 100 % is shown as-is.
 """
 from __future__ import annotations
 
+import re
 import statistics
 import tomllib
 from bisect import bisect_left, bisect_right
@@ -77,7 +84,12 @@ def fixed_start_window(turn_times: list[datetime], length: timedelta, now: datet
         return None
     times = sorted(turn_times)
     start = times[0]
+    for prev, cur in zip(times, times[1:]):
+        if cur - prev >= length:  # a window cannot span this gap: true boundary
+            start = cur
     for t in times:
+        if t < start:
+            continue
         if t >= start + length:
             start = t
     return (start, start + length) if now < start + length else None
@@ -127,7 +139,7 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
     conn = store.reader()
     try:
         calibs = conn.execute("SELECT agent, window, ts, percent FROM calibrations").fetchall()
-        cuts = conn.execute("SELECT agent, ts FROM cutoffs").fetchall()
+        cuts = conn.execute("SELECT agent, ts, message FROM cutoffs").fetchall()
         # latest reading >= 5 % per (agent, window, resets_at)
         # SQLite bare-column rule: used_percent comes from the row holding MAX(ts)
         vsamples = conn.execute(
@@ -155,8 +167,19 @@ def limit_cards(store: Store, prices: dict[str, Price], now: datetime,
     for a, w, ts, pct in calibs:
         if w in LENGTH and pct and pct > 0:
             raw.append((a, w, _dt(ts), "pct", pct, None))
-    for a, ts in cuts:
-        raw.append((a, "5h", _dt(ts), "cut", None, None))
+    covered = [(a, {300: "5h", 10080: "week"}.get(m), _dt(r) - timedelta(minutes=m), _dt(r))
+               for a, _, m, _, r in vsamples]
+    for a, ts, msg in cuts:
+        w, t = "5h", _dt(ts)
+        if a == "codex":
+            m = re.search(r"(\d+)-minute window", msg)
+            if m:
+                w = {300: "5h", 10080: "week"}.get(int(m.group(1)))
+                if w is None:
+                    continue
+            if any(ca == a and cw == w and s <= t < e for ca, cw, s, e in covered):
+                continue  # same event as a vendor sample
+        raw.append((a, w, t, "cut", None, None))
     for a, ts, m, pct, r in vsamples:
         w = {300: "5h", 10080: "week"}.get(m)
         if w:
