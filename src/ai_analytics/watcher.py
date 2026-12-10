@@ -7,7 +7,7 @@ from typing import Callable
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-from .ingest import Ingestor
+from .ingest import Ingestor, _canon
 from .models import Agent
 
 DEBOUNCE_S = 1.0
@@ -43,8 +43,9 @@ def start_watcher(
         notify(changed)
 
     def queue(agent: Agent, path: Path) -> None:
-        if agent == "antigravity" and path.name.endswith("-wal"):
-            path = path.with_name(path.name[: -len("-wal")])
+        if not ingestor.matches(agent, path):
+            return
+        path = _canon(agent, path)
         with plock:
             pending[path] = agent
             if timer[0]:

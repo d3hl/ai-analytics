@@ -162,3 +162,65 @@ def test_watcher_stops_cleanly(tmp_path):
     assert got and got[0] == {"claude"}
     time.sleep(0.2)
     assert threading.active_count() <= before
+
+
+def test_all_malformed_lines_is_error(tmp_path):
+    root, store, ing = setup_claude(tmp_path)
+    f = root / "p" / "bad.jsonl"
+    f.parent.mkdir()
+    f.write_text("garbage one\ngarbage two\n")
+    ing.scan()
+    st = ing.status["claude"]
+    assert st.state == "error" and st.last_error and "garbage" not in st.last_error
+    f.unlink()
+    ing.scan()
+    assert ing.status["claude"].state != "error"
+
+
+def test_some_bad_lines_keeps_state_records_error(tmp_path):
+    root, store, ing = setup_claude(tmp_path)
+    f = root / "p" / "mix.jsonl"
+    f.parent.mkdir()
+    f.write_text("garbage\n" + line("m1"))
+    ing.scan()
+    st = ing.status["claude"]
+    assert st.state != "error" and st.last_error and st.error_count == 1
+
+
+def test_non_matching_file_ignored(tmp_path):
+    root, store, ing = setup_claude(tmp_path)
+    junk = root / "-home-user-proj" / "notes.md"
+    junk.write_text(line("x"))
+    tmp = root / "-home-user-proj" / "x.jsonl.tmp"
+    tmp.write_text(line("y"))
+    deep = root / "-home-user-proj" / "a" / "b" / "tool-results" / "z.jsonl"
+    deep.parent.mkdir(parents=True)
+    deep.write_text(line("z"))
+    for p in (junk, tmp, deep):
+        assert ing.ingest_file("claude", p) == 0
+        assert store.get_cursor(str(p)) is None
+    queued = []
+    got = []
+    stop = start_watcher(ing, got.append, debounce=0.2, fallback=30)
+    time.sleep(0.3)
+    junk.write_text(line("x2"))
+    time.sleep(0.8)
+    stop()
+    assert got == [] and store.get_cursor(str(junk)) is None
+
+
+def test_shrink_below_size_at_read_resets(tmp_path):
+    root = tmp_path / "claude"
+    f = root / "p" / "s.jsonl"
+    f.parent.mkdir(parents=True)
+    store = Store(tmp_path / "t.db")
+    ing = Ingestor(store, {"claude": root})
+    f.write_text(line("a") + line("b") + line("c") + line("d")[:200])  # trailing partial
+    ing.scan()
+    cur, size = store.get_cursor(str(f))
+    assert cur < size
+    new = line("e") + line("f") + line("g") + line("h")[:100]  # shorter than size, longer than cursor
+    assert cur < len(new) < size
+    f.write_text(new)
+    ing.scan()
+    assert count(store) == 6  # a,b,c + e,f,g (reparsed from 0)
