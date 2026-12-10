@@ -17,9 +17,10 @@ Rulings:
   Codex messages without a window ("hit your usage limit") and all Claude/Antigravity
   cutoffs count for "5h". A Codex cutoff whose window already has a vendor sample
   (same reset period) is the same event and adds no second sample.
-- Fixed-start walks anchor at the first turn after a gap >= the window length (a true
-  boundary). If there is no such gap in the 8-day lookback, the walk starts at the first
-  lookback turn, which is an approximation (phase may be shifted).
+- Fixed-start walks restart at the first turn after any gap >= the window length (a true
+  boundary; the plain walk does this inherently). If there is no such gap in the 8-day
+  lookback, the walk starts at the first lookback turn, which is an approximation
+  (phase may be shifted).
 - Codex vendor-derived samples: at most one per (window_minutes, resets_at), the latest
   reading with used_percent >= 5.
 - Nothing is clamped: usage above 100 % is shown as-is.
@@ -84,12 +85,7 @@ def fixed_start_window(turn_times: list[datetime], length: timedelta, now: datet
         return None
     times = sorted(turn_times)
     start = times[0]
-    for prev, cur in zip(times, times[1:]):
-        if cur - prev >= length:  # a window cannot span this gap: true boundary
-            start = cur
     for t in times:
-        if t < start:
-            continue
         if t >= start + length:
             start = t
     return (start, start + length) if now < start + length else None

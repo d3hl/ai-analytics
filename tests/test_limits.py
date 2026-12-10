@@ -149,12 +149,16 @@ def test_codex_100_percent_is_one_sample(tmp_path):
     assert c.ceiling.n_readings + c.ceiling.n_cutoffs == 1 and c.ceiling.tentative
 
 
-def test_fixed_start_anchors_after_gap():
-    # continuous: starts at first turn
-    cont = [NOW - 10 * H + i * 2 * H for i in range(5)]
-    assert fixed_start_window(cont, 5 * H, NOW)[0] == NOW - 4 * H  # phase follows the walk from the first turn
-    # gap >= 5h before the 3rd turn: anchored there regardless of earlier phase
-    t = [NOW - 20 * H, NOW - 19 * H, NOW - 9 * H, NOW - 8 * H, NOW - 5 * H, NOW - 1 * H]
-    assert fixed_start_window(t, 5 * H, NOW)[0] == NOW - 1 * H
+def test_fixed_start_restarts_after_gap():
+    t = [NOW - 20 * H, NOW - 19 * H, NOW - 9 * H, NOW - 8 * H, NOW - 4 * H]
+    assert fixed_start_window(t, 5 * H, NOW)[0] == NOW - 4 * H  # chain restarted at -9h
     t2 = [NOW - 30 * H, NOW - 28 * H, NOW - 4 * H, NOW - 3 * H]
-    assert fixed_start_window(t2, 5 * H, NOW)[0] == NOW - 4 * H
+    assert fixed_start_window(t2, 5 * H, NOW)[0] == NOW - 4 * H  # post-gap turn
+
+
+def test_fixed_start_continuous_chain_anchors_at_first_turn():
+    # no >=5h gap: documented approximation, walk begins at the first turn given
+    cont = [NOW - 10 * H + i * 2 * H for i in range(5)]  # -10,-8,-6,-4,-2
+    assert fixed_start_window(cont, 5 * H, NOW)[0] == NOW - 4 * H
+    # same turns minus the first: a different phase, showing the dependence on the anchor
+    assert fixed_start_window(cont[1:], 5 * H, NOW)[0] == NOW - 2 * H
