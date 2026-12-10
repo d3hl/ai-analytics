@@ -1,3 +1,37 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>AI token dashboard</title></head>
-<body><h1>AI token dashboard</h1><p>Placeholder page.</p></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI token dashboard</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <h1><a href="#/">Token dashboard</a></h1>
+  <nav class="views" aria-label="Views">
+    <a href="#/" data-nav="overview">Overview</a>
+    <a href="#/sessions" data-nav="sessions">Sessions</a>
+  </nav>
+  <form class="range" id="range" aria-label="Date range">
+    <div class="presets" role="group" aria-label="Preset ranges">
+      <button type="button" data-days="7">7 d</button>
+      <button type="button" data-days="30">30 d</button>
+      <button type="button" data-days="90">90 d</button>
+    </div>
+    <label>From <input type="date" id="range-from"></label>
+    <label>To <input type="date" id="range-to"></label>
+  </form>
+  <span class="live" id="live" role="status">connecting</span>
+</header>
+
+<main id="main"></main>
+
+<section class="chips" aria-label="Agent status" id="chips"></section>
+
+<footer class="foot" id="footnote"></footer>
+
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
